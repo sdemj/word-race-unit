@@ -1425,6 +1425,23 @@ startBtn = document.getElementById('startBtn');
 countEl = document.getElementById('count');
 startRoundLabel = document.getElementById('startRoundLabel');
 
+/* [수정] 3·2·1·GO 동안 마우스 커서 숨기기 - CSS(:has)만으로는 [즉시 재도전]을 누른 직후처럼
+   커서가 버튼 위에 머문 채로 시작하면 손가락/화살표가 그대로 보였다.
+   카운트다운 중에는 화면 맨 위에 투명한 막(cursor:none)을 깔아 마우스가 어디 있든 그 막 위에 있게 한다.
+   카운트다운이 시작·끝·취소되는 모든 경로가 countEl 의 'show' 클래스를 켜고 끄므로 그것만 지켜본다. */
+const cursorShield = document.createElement('div');
+cursorShield.id = 'countdownCursorShield';
+cursorShield.style.cssText = 'position:fixed;inset:0;z-index:2147483647;cursor:none;display:none;background:transparent;';
+document.body.appendChild(cursorShield);
+function syncCursorShield() {
+    const on = !!countEl && countEl.classList.contains('show');
+    cursorShield.style.display = on ? 'block' : 'none';
+    document.documentElement.style.cursor = on ? 'none' : '';
+}
+if (countEl) new MutationObserver(syncCursorShield).observe(countEl, { attributes: true, attributeFilter: ['class'] });
+// 막이 떠 있는 동안 화면을 터치/클릭해도 아래 버튼이 눌리지 않게 막고, 스페이스 키 동작은 그대로 둔다
+cursorShield.addEventListener('pointerdown', e => e.preventDefault());
+
 // 우클릭 컨텍스트 메뉴 차단 (게임 화면 전체)
 document.addEventListener('contextmenu', e => e.preventDefault());
 
