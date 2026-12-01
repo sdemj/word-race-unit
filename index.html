@@ -855,6 +855,11 @@
            .count 는 시작 화면 전체를 덮고 있어서 여기에 cursor:none 을 주면 화면 어디서나 숨겨진다 */
         #pg-game .start-ov:has(.count.show),
         #pg-game .count.show { cursor: none; }
+        /* [수정] 최종 기록 팝업의 [즉시 재도전]처럼 게임판(start-ov) 바깥에 있던 버튼을 누르고 바로
+           시작하면, 마우스가 start-ov 밖(상단바·여백 등)에 있어서 커서가 그대로 보였다.
+           카운트다운 중에는 페이지 전체에서 커서를 숨긴다 (카운트다운이 끝나거나 취소되면 자동 복구) */
+        html:has(#pg-game.active .count.show),
+        html:has(#pg-game.active .count.show) * { cursor: none !important; }
         #pg-game .count .n { display: block; animation: pop 0.8s ease both; }
 
         .htable { width: 100%; border-collapse: separate; border-spacing: 0 10px; font-size: 1.2rem; }
@@ -1174,7 +1179,8 @@ document.addEventListener('DOMContentLoaded', function () {
             <span class="prog" id="roundDisp">ROUND 1 / 5</span>
         </div>
 
-        <button id="nextBtn" class="action-btn" onclick="handleNext()">➤</button>
+        <!-- 결과 팝업의 [다음 라운드] 버튼과 기능이 겹쳐 헷갈리므로 화면에 표시하지 않는다 (JS 참조 때문에 요소는 유지) -->
+        <button id="nextBtn" class="action-btn" onclick="handleNext()" style="display:none !important" aria-hidden="true" tabindex="-1">➤</button>
     </div>
 </div>
 
@@ -1691,6 +1697,8 @@ function beginRound() {
     startTime = Date.now();
     const startCard = document.querySelector('#startOverlay .start-card');
     if (startCard) startCard.classList.remove('is-counting');
+    // GO! 이후에도 .count.show 가 남아 있으면 페이지 전체 커서 숨김 규칙이 라운드 내내 적용되므로 꺼 준다
+    if (countEl) { countEl.className = 'count'; countEl.innerHTML = ''; }
     hideStartOverlay();
 }
 
