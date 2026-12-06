@@ -399,9 +399,15 @@
         }
         .mbtn {
             padding: 12px 24px; border-radius: 12px; font-weight: 800;
-            font-size: 1rem; cursor: pointer; border: none; transition: 0.2s;
+            font-size: 1.35rem; cursor: pointer; border: none; transition: 0.2s; /* [수정] 팝업 버튼 한글 크게 (1rem → 1.35rem) */
         }
         .mbtn:hover { transform: scale(1.05); }
+        /* [추가] 키보드(←/→)로 고른 팝업 버튼 표시 */
+        .modal-wrap .kb-sel {
+            outline: 4px solid #2563eb;
+            outline-offset: 4px;
+            transform: scale(1.06);
+        }
         .mbtn-exit { background: #64748b; color: #fff; }
         .mbtn-next { background: #22c55e; color: #fff; border: 3px solid #15803d; }
         .mbtn-retry { background: #ef4444; color: #fff; }
@@ -1207,8 +1213,8 @@ document.addEventListener('DOMContentLoaded', function () {
           <tbody id="repBody"></tbody>
         </table>
         <div style="display: flex; gap: 15px; justify-content: center;">
-          <button class="mbtn" onclick="resetGame()" style="background: #fbbf24; color: white; padding: 15px 25px; border-radius: 16px; font-weight: 800;">즉시 재도전</button>
-          <button class="mbtn" onclick="goSetup()" style="background: #64748b; color: white; padding: 15px 25px; border-radius: 16px; font-weight: 800;">새 팀으로 시작</button>
+          <button class="mbtn" onclick="resetGame()" style="background: #fbbf24; color: white; padding: 15px 28px; border-radius: 16px; font-weight: 800; font-size: 1.45rem;">즉시 재도전</button>
+          <button class="mbtn" onclick="goSetup()" style="background: #64748b; color: white; padding: 15px 28px; border-radius: 16px; font-weight: 800; font-size: 1.45rem;">새 팀으로 시작</button>
         </div>
       </div>
     </div>
@@ -1247,8 +1253,8 @@ document.addEventListener('DOMContentLoaded', function () {
         <img id="exit-confirm-char-img" src="q.png" alt="" style="width: 200px; height: auto; margin: 24px auto; display: block; filter: drop-shadow(0 6px 10px rgba(0,0,0,0.15));">
         <p style="font-size: 1.3rem; font-weight: 700; color: #475569; margin: 0;">지금 나가면 풀던 문제가 사라져요.</p>
         <div style="display: flex; gap: 16px; justify-content: center; margin-top: 12px">
-          <button class="mbtn" style="background: #64748b; color: #fff; padding: 16px 34px; font-size: 1.2rem;" onclick="confirmExitProceed()">나가기</button>
-          <button class="mbtn" style="background: #22c55e; color: #fff; padding: 16px 34px; font-size: 1.2rem;" onclick="closeExitConfirm()">계속하기</button>
+          <button class="mbtn" style="background: #64748b; color: #fff; padding: 16px 34px; font-size: 1.5rem;" onclick="confirmExitProceed()">나가기</button>
+          <button class="mbtn" style="background: #22c55e; color: #fff; padding: 16px 34px; font-size: 1.5rem;" onclick="closeExitConfirm()">계속하기</button>
         </div>
       </div>
     </div>
@@ -1518,6 +1524,78 @@ window.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     document.querySelectorAll('.modal-wrap.active:not(#resModal):not(#repModal)').forEach(closeModalWrap);
 });
+
+// [추가] 팝업도 키보드만으로 조작: ←/→(↑/↓, Tab)로 버튼 고르기, Enter/스페이스로 누르기.
+// 실제 focus 대신 .kb-sel 표시만 옮긴다 - 라운드를 끝낸 스페이스의 keyup이 곧바로
+// 새로 뜬 팝업 버튼을 눌러버리지 않게 하기 위해서다. 팝업이 뜬 직후 0.4초와
+// 키를 누르고 있어 반복 입력되는 경우도 무시한다.
+const kbModalOrder = [exitConfirmModal, htpModal, repModal, resModal]; // 위에 뜨는 순서
+const kbOpenedAt = new Map();
+let kbSelIdx = -1;
+function kbTopModal() {
+    return kbModalOrder.find(m => m && m.classList.contains('active')) || null;
+}
+function kbButtons(modal) {
+    if (modal === htpModal) {
+        const wrap = document.getElementById('htp-gamestart-wrap');
+        if (wrap && wrap.style.display !== 'none') return [...wrap.querySelectorAll('button')];
+        return [...modal.querySelectorAll('button')].slice(0, 1); // ✕ 닫기
+    }
+    return [...modal.querySelectorAll('button')].filter(b => b.offsetParent !== null);
+}
+function kbDefaultIdx(modal, btns) {
+    return modal === repModal ? 0 : btns.length - 1; // 기록표: 즉시 재도전 / 나머지: 오른쪽(다음·계속·Game Start)
+}
+function kbPaint() {
+    document.querySelectorAll('.modal-wrap .kb-sel').forEach(b => b.classList.remove('kb-sel'));
+    const m = kbTopModal();
+    if (!m) { kbSelIdx = -1; return; }
+    const btns = kbButtons(m);
+    if (!btns.length) return;
+    if (kbSelIdx < 0 || kbSelIdx >= btns.length) kbSelIdx = kbDefaultIdx(m, btns);
+    btns[kbSelIdx].classList.add('kb-sel');
+}
+let kbLastTop = null;
+function kbOnModalChange() {
+    const top = kbTopModal();
+    if (top !== kbLastTop) {
+        kbLastTop = top;
+        kbSelIdx = -1;
+        if (top) {
+            kbOpenedAt.set(top, Date.now());
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        }
+    }
+    kbPaint();
+}
+document.querySelectorAll('.modal-wrap').forEach(m =>
+    new MutationObserver(kbOnModalChange).observe(m, { attributes: true, attributeFilter: ['class'] }));
+// 결과 팝업 버튼은 innerHTML로 새로 그려지므로 그때도 표시를 다시 칠한다
+new MutationObserver(() => { kbSelIdx = -1; kbPaint(); }).observe(document.getElementById('resBtns'), { childList: true });
+
+window.addEventListener('keydown', e => {
+    const m = kbTopModal();
+    if (!m) return;
+    const k = e.key;
+    const isMove = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab'].includes(k);
+    const isPress = k === 'Enter' || k === ' ' || e.code === 'Space';
+    if (!isMove && !isPress) return;
+    if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.repeat) return;
+    if (Date.now() - (kbOpenedAt.get(m) || 0) < 400) return;
+    const btns = kbButtons(m);
+    if (!btns.length) return;
+    if (kbSelIdx < 0 || kbSelIdx >= btns.length) kbSelIdx = kbDefaultIdx(m, btns);
+    if (isMove) {
+        const back = k === 'ArrowLeft' || k === 'ArrowUp' || (k === 'Tab' && e.shiftKey);
+        kbSelIdx = (kbSelIdx + (back ? -1 : 1) + btns.length) % btns.length;
+        kbPaint();
+    } else {
+        btns[kbSelIdx].click();
+    }
+}, true);
 
 function showPage(pageId) {
     // Home/뒤로/앞으로를 포함해 화면이 바뀌는 모든 경로가 이 함수를 거치므로,
