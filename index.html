@@ -1460,45 +1460,76 @@ function closeModalWrap(wrap) {
     wrap.classList.remove('active');
 }
 
-// [추가] 실제 게임 화면(pg-game)에서 홈/뒤로가기를 누르면 뜨는 종료 확인 팝업.
-// how-to-play 팝업과 같은 방식(pauseAt/pausedMs/timerOn)으로 타이머를 일시정지했다가,
+/* ===== 팝업·멈춤 규칙 (7개 게임 공통) =====
+   - 팝업은 한 번에 하나만 뜬다(anyPopupOpen). 게임이 스스로 띄우는 팝업은 whenRunning 으로 미룬다.
+   - 시간·입력의 멈춤은 '멈춤 이유 목록' 하나로만 한다. 목록이 비었을 때만 시간이 다시 흐르고 미뤄 둔 일을 한다. */
+const pauseReasons = new Set();   // 'help' | 'exit' | 'hidden'
+let waitingJobs = [];             // 다시 흐를 때 할 일
+
+function cancelCountdown() {
+    if (countdownTimerId) { clearTimeout(countdownTimerId); countdownTimerId = null; }
+    if (!countdownActive) return;
+    countdownActive = false;
+    const startCard = document.querySelector('#startOverlay .start-card');
+    if (startCard) startCard.classList.remove('is-counting');
+    if (startBtn) startBtn.style.display = '';
+    if (countEl) { countEl.className = 'count'; countEl.innerHTML = ''; }
+}
+function pauseFor(reason) {
+    if (pauseReasons.size === 0) {
+        // 3·2·1 카운트다운은 취소하고 "스페이스 바를 눌러 시작하세요" 상태로 되돌린다
+        cancelCountdown();
+        if (page === 'pg-game' && timerOn) { pauseAt = Date.now(); timerOn = false; }
+    }
+    pauseReasons.add(reason);
+}
+function resumeFor(reason) {
+    pauseReasons.delete(reason);
+    if (pauseReasons.size > 0) return;            // 다른 이유가 남아 있으면 계속 멈춤
+    if (pauseAt) {
+        pausedMs += Date.now() - pauseAt;
+        pauseAt = null;
+        if (page === 'pg-game') timerOn = true;
+    }
+    const jobs = waitingJobs; waitingJobs = [];
+    jobs.forEach(fn => fn());
+}
+function whenRunning(fn) {
+    if (pauseReasons.size === 0 && !anyPopupOpen()) fn(); else waitingJobs.push(fn);
+}
+function closeAllPopups() {
+    document.querySelectorAll('.modal-wrap.active').forEach(w => w.classList.remove('active'));
+    pendingExitAction = null;
+}
+/* 화면이 바뀌는 모든 곳(홈·뒤로·나가기·처음으로·다시 시작)에서 먼저 부른다 */
+function cleanUpBeforeLeave() {
+    closeAllPopups();
+    cancelCountdown();
+    pauseReasons.clear();
+    waitingJobs = [];
+    pauseAt = null;
+}
+
+// 실제 게임 화면(pg-game)에서 홈/뒤로가기를 누르면 뜨는 종료 확인 팝업.
 // 계속하기를 누르면 그대로 이어서 흐르게 하고, 나가기를 누르면 원래 하려던 이동을 실행한다.
 let pendingExitAction = null;
 function requestExitConfirm(action) {
+    if (anyPopupOpen()) return;                  // 팝업은 한 번에 하나만
     pendingExitAction = action;
-    if (page === 'pg-game' && timerOn) {
-        pauseAt = Date.now();
-        timerOn = false;
-    }
-    // [수정] 카운트다운(3,2,1,GO) 도중에 종료 확인창을 열면, 타이머만 멈출 뿐 카운트다운
-    // setTimeout 체인은 그대로 흘러가서 팝업이 떠 있는 채로 라운드가 시작돼버렸다.
-    // 카운트다운을 완전히 취소하고 "스페이스 바를 눌러 시작하세요" 상태로 되돌린다
-    // (취소 후 "계속하기"를 누르면 다시 스페이스를 눌러 시작해야 한다).
-    if (countdownActive) {
-        if (countdownTimerId) { clearTimeout(countdownTimerId); countdownTimerId = null; }
-        countdownActive = false;
-        const startCard = document.querySelector('#startOverlay .start-card');
-        if (startCard) startCard.classList.remove('is-counting');
-        if (startBtn) startBtn.style.display = '';
-        if (countEl) { countEl.className = 'count'; countEl.innerHTML = ''; }
-    }
+    pauseFor('exit');
     exitConfirmModal.classList.add('active');
 }
 function closeExitConfirm() {
     exitConfirmModal.classList.remove('active');
-    if (page === 'pg-game' && pauseAt) {
-        pausedMs += Date.now() - pauseAt;
-        pauseAt = null;
-        timerOn = true;
-    }
     pendingExitAction = null;
+    resumeFor('exit');                           // 도움말이 건 멈춤은 그대로 남는다
 }
 function confirmExitProceed() {
     exitConfirmModal.classList.remove('active');
-    pauseAt = null;
     const action = pendingExitAction;
     pendingExitAction = null;
-    if (action) action();
+    if (action) action();                        // 이동하는 쪽이 cleanUpBeforeLeave() 로 멈춤 이유를 비운다
+    else resumeFor('exit');
 }
 // [수정] 라운드 결과(resModal)나 최종 기록(repModal)이 떠 있어도, 그 결과 화면 자체를
 // 못 보고 나가는 것이므로 확인 없이 바로 이동하면 안 된다. 종료 확인창은 이 팝업들보다
@@ -1522,7 +1553,9 @@ document.querySelectorAll('.modal-wrap:not(#resModal):not(#repModal)').forEach(w
 });
 window.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    document.querySelectorAll('.modal-wrap.active:not(#resModal):not(#repModal)').forEach(closeModalWrap);
+    // 맨 위 팝업 하나만 닫는다 (종료 확인 → How to Play). 라운드 결과·최종 기록은 버튼으로만 닫힌다.
+    const top = [exitConfirmModal, htpModal].find(w => w.classList.contains('active'));
+    if (top) closeModalWrap(top);
 });
 
 // [추가] 팝업도 키보드만으로 조작: ←/→(↑/↓, Tab)로 버튼 고르기, Enter/스페이스로 누르기.
@@ -1600,7 +1633,7 @@ window.addEventListener('keydown', e => {
 function showPage(pageId) {
     // Home/뒤로/앞으로를 포함해 화면이 바뀌는 모든 경로가 이 함수를 거치므로,
     // 어느 화면에서 어떤 팝업(도움말/라운드 결과/기록)이 떠 있었든 화면 전환 시 항상 같이 닫는다.
-    document.querySelectorAll('.modal-wrap.active').forEach(w => w.classList.remove('active'));
+    cleanUpBeforeLeave();
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     const target = document.getElementById(pageId);
     if(target) target.classList.add('active');
@@ -1914,23 +1947,17 @@ function goSetup(){
 
 // 게임 화면 전용 홈/뒤로 버튼: 진행 중이던 타이머·모달을 정리하고 이동
 function exitGameToHome() {
-  if (countdownTimerId) { clearTimeout(countdownTimerId); countdownTimerId = null; }
+  cleanUpBeforeLeave();
   timerOn = false;
   gameStarted = false;
-  countdownActive = false;
-  repModal.classList.remove('active');
-  resModal.classList.remove('active');
   showPage('pg-welcome');
 }
 
 // 게임 중 뒤로가기: 팀 설정 화면으로 (단원 버전은 소분류 화면이 없다)
 function exitGameToSetup() {
-  if (countdownTimerId) { clearTimeout(countdownTimerId); countdownTimerId = null; }
+  cleanUpBeforeLeave();
   timerOn = false;
   gameStarted = false;
-  countdownActive = false;
-  repModal.classList.remove('active');
-  resModal.classList.remove('active');
   showPage('pg-setup');
   renderGroups();
 }
@@ -2094,6 +2121,7 @@ function getWords(){
 function initGrid(reset=false){
     grid.innerHTML=''; revIdx=-1; nextBtn.classList.remove('visible');
     resModal.classList.remove('active'); repModal.classList.remove('active'); resBox.classList.remove('fail'); resBox.classList.remove('success-flash');
+    cleanUpBeforeLeave();
     pausedMs=0; pauseAt=null;
     gameStarted = false;
     countdownActive = false;
@@ -2183,7 +2211,7 @@ function showResult(dur) {
         }
         playFail();
     }
-    resModal.classList.add('active');
+    whenRunning(() => resModal.classList.add('active'));   // 다른 팝업이 떠 있으면 닫힌 뒤에
 }
 
 function handleNext(){
@@ -2231,23 +2259,9 @@ function resetGame(){ repModal.classList.remove('active'); initGrid(true); }
 
 let htpSource = 'game';
 function openHTP(source) {
+    if (anyPopupOpen()) return;                  // 팝업은 한 번에 하나만
     htpSource = source || 'game';
-    if (page === 'pg-game' && timerOn) {
-        pauseAt = Date.now();
-        timerOn = false;
-    }
-    // [수정] 카운트다운(3,2,1,GO) 도중에 How to Play를 열면, 팝업 뒤에서 카운트다운
-    // setTimeout 체인이 그대로 흘러가서 팝업이 떠 있는 채로 라운드가 시작돼버렸다.
-    // 카운트다운을 완전히 취소하고 "스페이스 바를 눌러 시작하세요" 상태로 되돌린다
-    // (닫은 뒤 스페이스바를 다시 눌러야 카운트다운이 새로 시작된다).
-    if (countdownActive) {
-        if (countdownTimerId) { clearTimeout(countdownTimerId); countdownTimerId = null; }
-        countdownActive = false;
-        const startCard = document.querySelector('#startOverlay .start-card');
-        if (startCard) startCard.classList.remove('is-counting');
-        if (startBtn) startBtn.style.display = '';
-        if (countEl) { countEl.className = 'count'; countEl.innerHTML = ''; }
-    }
+    pauseFor('help');
     document.getElementById('htpModal').classList.add('active');
     document.getElementById('htp-gamestart-wrap').style.display = (htpSource === 'welcome') ? 'flex' : 'none';
 }
@@ -2256,39 +2270,19 @@ function openHTP(source) {
    How to Play·종료 확인창과 같은 방식(pauseAt/pausedMs/timerOn)으로 멈추고, 3·2·1 카운트다운
    중이었으면 취소해서 돌아왔을 때 스페이스를 다시 눌러 시작하게 한다.
    돌아왔을 때 다른 팝업이 떠 있으면 시간은 그 팝업을 닫을 때 다시 흐른다 */
-let hiddenPausedTimer = false;
 function onPageVisibility() {
     if (document.hidden) {
         if (bgmIntro) bgmIntro.pause();
         if (bgmGame) bgmGame.pause();
         closeSfxCtx();
-        if (page === 'pg-game' && timerOn) {
-            pauseAt = Date.now();
-            timerOn = false;
-            hiddenPausedTimer = true;
-        }
-        if (countdownActive) {
-            if (countdownTimerId) { clearTimeout(countdownTimerId); countdownTimerId = null; }
-            countdownActive = false;
-            const startCard = document.querySelector('#startOverlay .start-card');
-            if (startCard) startCard.classList.remove('is-counting');
-            if (startBtn) startBtn.style.display = '';
-            if (countEl) { countEl.className = 'count'; countEl.innerHTML = ''; }
-        }
+        if (page === 'pg-game') pauseFor('hidden');
     } else {
-        const popupOpen = document.getElementById('htpModal').classList.contains('active')
-            || exitConfirmModal.classList.contains('active');
-        if (hiddenPausedTimer && page === 'pg-game' && pauseAt && !popupOpen) {
-            pausedMs += Date.now() - pauseAt;
-            pauseAt = null;
-            timerOn = true;
-        }
-        hiddenPausedTimer = false;
+        // 돌아왔을 때 다른 팝업이 떠 있으면 pauseReasons 에 이유가 남아 있어 시간은 그 팝업을 닫을 때 다시 흐른다
+        if (pauseReasons.has('hidden')) resumeFor('hidden');
         applyBgmState();
         getSfxCtx();
     }
-}
-document.addEventListener('visibilitychange', onPageVisibility);
+}document.addEventListener('visibilitychange', onPageVisibility);
 window.addEventListener('pagehide', () => {
     if (bgmIntro) bgmIntro.pause();
     if (bgmGame) bgmGame.pause();
@@ -2297,13 +2291,8 @@ window.addEventListener('pagehide', () => {
 
 function closeHTP() {
     document.getElementById('htpModal').classList.remove('active');
-    if (page === 'pg-game' && pauseAt) {
-        pausedMs += Date.now() - pauseAt;
-        pauseAt = null;
-        timerOn = true;
-    }
+    resumeFor('help');
 }
-
 // [추가] How to Play에서 학습목표·게임방법 확인 후 바로 Game Start(팀 설정)로 이동
 function startFromHTP() {
     closeHTP();
@@ -2313,10 +2302,7 @@ function startFromHTP() {
 // 스페이스바 누르기와 동일한 동작. 물리 키보드가 없는 모바일에서
 // 화면의 스페이스 버튼을 탭했을 때도 이 함수를 그대로 호출한다.
 function triggerSpaceAction() {
-    if(htpModal.classList.contains('active')) return;
-    // [추가] 종료 확인 팝업이 떠 있는 동안은 게임 화면이 완전히 멈춰야 하므로,
-    // 스페이스바/모바일 스페이스 버튼 입력이 뒤에 있는 칸 공개·라운드 진행에 먹히지 않게 막는다.
-    if(exitConfirmModal.classList.contains('active')) return;
+    if (anyPopupOpen()) return;   // 팝업이 떠 있으면 게임 조작 키는 무시한다
 
     if(page === 'pg-setup') {
         goToCategoryAfterSetup();
@@ -2324,7 +2310,6 @@ function triggerSpaceAction() {
     }
 
     if(page === 'pg-game') {
-        if(resModal.classList.contains('active') || repModal.classList.contains('active')) return;
         if (!gameStarted && !countdownActive) {
             startCountdown();
             return;
@@ -2391,6 +2376,37 @@ window.addEventListener('load', resizeGame);
 resizeGame();
 // 모바일 기기 등 뷰포트 치수가 로드 직후에는 아직 안정되지 않은 경우를 대비해 0.1초 뒤 한 번 더 실행
 setTimeout(resizeGame, 100);
+</script>
+<script>
+/* [규칙 1] 팝업이 떠 있으면 홈·뒤로·앞으로·? 네 버튼을 흐리게 하고 눌리지 않게 한다.
+   효과음·배경음악·전체화면(tn-5~7)은 그대로 둔다. (7개 게임 공통 — 선택자만 게임마다 다름) */
+(function () {
+  const POPUP_SELECTOR = '.modal-wrap.active';
+  const NAV_LOCK = '#top-nav-bar .tn-1, #top-nav-bar .tn-2, #top-nav-bar .tn-3, #top-nav-bar .tn-4';
+
+  function anyPopupOpen() {
+    return [...document.querySelectorAll(POPUP_SELECTOR)]
+      .some(el => getComputedStyle(el).display !== 'none');
+  }
+  window.anyPopupOpen = anyPopupOpen;   // 게임 본문에서도 같은 판별을 쓴다
+  function syncNavLock() {
+    const open = anyPopupOpen();
+    document.querySelectorAll(NAV_LOCK).forEach(b => {
+      if (open) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
+    });
+  }
+  // 클릭을 가장 먼저(capture) 받아서, 팝업 중이면 원래 동작까지 가지 않게 막는다
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest(NAV_LOCK);
+    if (!b || !anyPopupOpen()) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+  // 팝업이 열리고 닫힐 때마다 잠금 상태를 맞춘다
+  new MutationObserver(syncNavLock).observe(document.body,
+    { subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+  syncNavLock();
+})();
 </script>
 </body>
 </html>
